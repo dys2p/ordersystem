@@ -1501,7 +1501,7 @@ func (srv *Server) storeExport(w http.ResponseWriter, r *http.Request) error {
 
 			var paydate string
 			for _, event := range coll.Log {
-				if event.Paid != 0 {
+				if event.Paid > 0 {
 					paydate = string(event.Date)
 					break
 				}
