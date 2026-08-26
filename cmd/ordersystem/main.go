@@ -235,6 +235,7 @@ func main() {
 	storeRouter.HandlerFunc(http.MethodPost, "/collection/:collid/mark-spam", srv.auth(srv.storeWithCollection(srv.storeCollMarkSpamPost)))
 	storeRouter.HandlerFunc(http.MethodGet, "/collection/:collid/message", srv.auth(srv.storeWithCollection(srv.storeCollMessageGet)))
 	storeRouter.HandlerFunc(http.MethodPost, "/collection/:collid/message", srv.auth(srv.storeWithCollection(srv.storeCollMessagePost)))
+	storeRouter.HandlerFunc(http.MethodPost, "/collection/:collid/read", srv.auth(srv.storeWithCollection(srv.storeCollRead)))
 	storeRouter.HandlerFunc(http.MethodGet, "/collection/:collid/return", srv.auth(srv.storeWithCollection(srv.storeCollReturnGet)))
 	storeRouter.HandlerFunc(http.MethodPost, "/collection/:collid/return", srv.auth(srv.storeWithCollection(srv.storeCollReturnPost)))
 	storeRouter.HandlerFunc(http.MethodGet, "/collection/:collid/reject", srv.auth(srv.storeWithCollection(srv.storeCollRejectGet)))
@@ -683,6 +684,9 @@ func (srv *Server) clientCollMessagePost(w http.ResponseWriter, r *http.Request,
 		return ErrNotFound
 	}
 	if err := srv.DB.CreateEvent(ordersystem.Client, coll, 0, r.PostFormValue("message")); err != nil {
+		return err
+	}
+	if err := srv.DB.UpdateCollUnread(coll, true); err != nil {
 		return err
 	}
 
@@ -1350,6 +1354,14 @@ func (srv *Server) storeCollMessagePost(w http.ResponseWriter, r *http.Request, 
 		return ErrNotFound
 	}
 	if err := srv.DB.CreateEvent(ordersystem.Store, coll, 0, r.PostFormValue("message")); err != nil {
+		return err
+	}
+	http.Redirect(w, r, coll.Link(), http.StatusSeeOther)
+	return nil
+}
+
+func (srv *Server) storeCollRead(w http.ResponseWriter, r *http.Request, coll *ordersystem.Collection) error {
+	if err := srv.DB.UpdateCollUnread(coll, false); err != nil {
 		return err
 	}
 	http.Redirect(w, r, coll.Link(), http.StatusSeeOther)

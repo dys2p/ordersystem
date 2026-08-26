@@ -39,8 +39,8 @@
 			<tbody>
 				{{range .}}
 					{{with $.DB.ReadColl .}}
-						<tr>
-							<td><a href="/collection/{{.ID}}">{{.ID}}</a></td>
+						<tr {{if .Unread}}class="table-info"{{end}}>
+							<td><a href="/collection/{{.ID}}">{{.ID}}</a> {{with .Unread}}<span class="badge rounded-pill text-bg-info">ungelesen</span>{{end}}</td>
 							<td>{{.MaxDate}}</td>
 						</tr>
 					{{end}}
@@ -66,8 +66,8 @@
 			<tbody>
 				{{range .}}
 					{{with $.DB.ReadColl .}}
-						<tr>
-							<td><a href="/collection/{{.ID}}">{{.ID}}</a></td>
+						<tr {{if .Unread}}class="table-info"{{end}}>
+							<td><a href="/collection/{{.ID}}">{{.ID}} {{with .Unread}}<span class="badge rounded-pill text-bg-info">ungelesen</span>{{end}}</a></td>
 							<td class="small">
 								{{range .Tasks}}
 									{{if eq .State "not-ordered-yet"}}
@@ -110,8 +110,8 @@
 			<tbody>
 				{{range .}}
 					{{with $.DB.ReadColl .}}
-						<tr>
-							<td><a href="/collection/{{.ID}}">{{.ID}}</a></td>
+						<tr {{if .Unread}}class="table-info"{{end}}>
+							<td><a href="/collection/{{.ID}}">{{.ID}}</a> {{with .Unread}}<span class="badge rounded-pill text-bg-info">ungelesen</span>{{end}}</td>
 							<td class="small">
 								{{range .Tasks}}
 									{{with .Merchant}}{{Cut . 25}}{{else}}<i>unbenannt</i>{{end}}<br>

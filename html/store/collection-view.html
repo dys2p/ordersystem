@@ -5,7 +5,7 @@
 	{{end}}
 	<p><strong>Status:</strong> {{.State.Description}}</p>
 	<p {{if lt .Paid .Sum}}class="alert alert-danger d-inline-block"{{end}}><strong>Bezahlt:</strong> {{FmtEuro .Paid}} von {{FmtEuro .Sum}}</p>
-	<p>
+	<div class="mb-3">
 		{{if .StoreCan "accept"}}
 			<a class="btn btn-success" href="/collection/{{$.ID}}/accept">Akzeptieren</a>
 		{{end}}
@@ -42,7 +42,12 @@
 		{{if .StoreCan "mark-spam"}}
 			<a class="btn btn-danger" href="/collection/{{$.ID}}/mark-spam">Als Spam markieren</a>
 		{{end}}
-	</p>
+		{{if .Unread}}
+			<form action="/collection/{{.ID}}/read" method="post" class="d-inline">
+				<button type="submit" class="btn btn-info">Gelesen</button>
+			</form>
+		{{end}}
+	</div>
 	<h2>Verlauf</h2>
 	{{template "log" .}}
 	{{template "collection-view" .}}

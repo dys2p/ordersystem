@@ -13,9 +13,10 @@ import (
 )
 
 type Collection struct {
-	ID    string
-	Pass  string
-	State CollState
+	ID     string
+	Pass   string
+	State  CollState
+	Unread bool
 	CollectionData
 	Log   []Event
 	Tasks TaskList

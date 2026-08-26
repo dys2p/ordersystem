@@ -14,13 +14,14 @@ type DB struct {
 	sqlDB *sql.DB
 
 	// collection
-	createColl      *sql.Stmt
-	readColl        *sql.Stmt
-	readColls       *sql.Stmt
-	readState       *sql.Stmt
-	updateColl      *sql.Stmt
-	updateCollState *sql.Stmt
-	deleteColl      *sql.Stmt
+	createColl       *sql.Stmt
+	readColl         *sql.Stmt
+	readColls        *sql.Stmt
+	readState        *sql.Stmt
+	updateColl       *sql.Stmt
+	updateCollState  *sql.Stmt
+	updateCollUnread *sql.Stmt
+	deleteColl       *sql.Stmt
 
 	// event
 	createEvent  *sql.Stmt
@@ -42,10 +43,11 @@ func NewDB(sqlDB *sql.DB) (*DB, error) {
 
 	_, err := sqlDB.Exec(`
 		create table if not exists coll (
-			id    text primary key,
-			pass  text not null,
-			state text not null,
-			data  text not null,
+			id     text primary key,
+			pass   text not null,
+			state  text not null,
+			unread bool not null,
+			data   text not null,
 
 			client_contact           text not null,
 			client_contact_protocol  text not null,
@@ -87,12 +89,12 @@ func NewDB(sqlDB *sql.DB) (*DB, error) {
 
 	// collection
 
-	db.createColl, err = db.sqlDB.Prepare("insert into coll (id, pass, state, data, client_contact, client_contact_protocol, delivery_first_name, delivery_last_name, delivery_addr_supplement, delivery_customer_id, delivery_street, delivery_housenumber, delivery_postcode, delivery_city, delivery_email, delivery_phone, delivery_tracking_ids, country, delivery_method, delivery_gross_price, shipping_service) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+	db.createColl, err = db.sqlDB.Prepare("insert into coll (id, pass, state, unread, data, client_contact, client_contact_protocol, delivery_first_name, delivery_last_name, delivery_addr_supplement, delivery_customer_id, delivery_street, delivery_housenumber, delivery_postcode, delivery_city, delivery_email, delivery_phone, delivery_tracking_ids, country, delivery_method, delivery_gross_price, shipping_service) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 	if err != nil {
 		return nil, err
 	}
 
-	db.readColl, err = db.sqlDB.Prepare("select pass, state, data, client_contact, client_contact_protocol, delivery_first_name, delivery_last_name, delivery_addr_supplement, delivery_customer_id, delivery_street, delivery_housenumber, delivery_postcode, delivery_city, delivery_email, delivery_phone, delivery_tracking_ids, country, delivery_method, delivery_gross_price, shipping_service from coll where id = ? limit 1")
+	db.readColl, err = db.sqlDB.Prepare("select pass, state, unread, data, client_contact, client_contact_protocol, delivery_first_name, delivery_last_name, delivery_addr_supplement, delivery_customer_id, delivery_street, delivery_housenumber, delivery_postcode, delivery_city, delivery_email, delivery_phone, delivery_tracking_ids, country, delivery_method, delivery_gross_price, shipping_service from coll where id = ? limit 1")
 	if err != nil {
 		return nil, err
 	}
@@ -113,6 +115,11 @@ func NewDB(sqlDB *sql.DB) (*DB, error) {
 	}
 
 	db.updateCollState, err = db.sqlDB.Prepare("update coll set state = ? where id = ?")
+	if err != nil {
+		return nil, err
+	}
+
+	db.updateCollUnread, err = db.sqlDB.Prepare("update coll set unread = ? where id = ?")
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +179,7 @@ func (db *DB) CreateCollection(coll *Collection) error {
 	}
 	defer tx.Rollback() // no effect after commit
 
-	if _, err := tx.Stmt(db.createColl).Exec(coll.ID, coll.Pass, Draft, "{}", "", "", "", "", "", "", "", "", "", "", "", "", "[]", "DE", "", 0, ""); err != nil {
+	if _, err := tx.Stmt(db.createColl).Exec(coll.ID, coll.Pass, Draft, false, "{}", "", "", "", "", "", "", "", "", "", "", "", "", "[]", "DE", "", 0, ""); err != nil {
 		return err
 	}
 
@@ -231,7 +238,7 @@ func (db *DB) ReadColl(id string) (*Collection, error) {
 	var collData string
 	var deliveryTrackingIDs string // json array
 	var coll = &Collection{ID: id}
-	if err := db.readColl.QueryRow(id).Scan(&coll.Pass, &coll.State, &collData, &coll.ClientContact, &coll.ClientContactProtocol, &coll.DeliveryAddress.FirstName, &coll.DeliveryAddress.LastName, &coll.DeliveryAddress.Supplement, &coll.DeliveryAddress.CustomerID, &coll.DeliveryAddress.Street, &coll.DeliveryAddress.HouseNumber, &coll.DeliveryAddress.Postcode, &coll.DeliveryAddress.City, &coll.DeliveryAddress.Email, &coll.DeliveryAddress.Phone, &deliveryTrackingIDs, &coll.CountryID, &coll.DeliveryMethodID, &coll.DeliveryGrossPrice, &coll.ShippingServiceID); err != nil {
+	if err := db.readColl.QueryRow(id).Scan(&coll.Pass, &coll.State, &coll.Unread, &collData, &coll.ClientContact, &coll.ClientContactProtocol, &coll.DeliveryAddress.FirstName, &coll.DeliveryAddress.LastName, &coll.DeliveryAddress.Supplement, &coll.DeliveryAddress.CustomerID, &coll.DeliveryAddress.Street, &coll.DeliveryAddress.HouseNumber, &coll.DeliveryAddress.Postcode, &coll.DeliveryAddress.City, &coll.DeliveryAddress.Email, &coll.DeliveryAddress.Phone, &deliveryTrackingIDs, &coll.CountryID, &coll.DeliveryMethodID, &coll.DeliveryGrossPrice, &coll.ShippingServiceID); err != nil {
 		return nil, err
 	}
 
@@ -348,6 +355,11 @@ func (db *DB) UpdateCollState(actor Actor, coll *Collection, newState CollState,
 
 	coll.State = newState
 	return nil
+}
+
+func (db *DB) UpdateCollUnread(coll *Collection, unread bool) error {
+	_, err := db.updateCollUnread.Exec(unread, coll.ID)
+	return err
 }
 
 // updates the collection given by coll.ID
