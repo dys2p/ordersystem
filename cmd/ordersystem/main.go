@@ -334,7 +334,7 @@ func (data *clientCreate) Valid() bool {
 }
 
 func (srv *Server) clientCreateGet(w http.ResponseWriter, r *http.Request) error {
-	collPass, err := diceware.Length(5, diceware.German)
+	collPass, err := diceware.Length(6, diceware.German)
 	if err != nil {
 		return err
 	}
