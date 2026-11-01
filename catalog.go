@@ -38,7 +38,7 @@ func init() {
 }
 
 var messageKeyToIndex = map[string]int{
-	"All Services and Projects":       48,
+	"All Services and Projects":       49,
 	"Austria":                         0,
 	"Battery Disposal":                42,
 	"Belgium":                         1,
@@ -46,8 +46,8 @@ var messageKeyToIndex = map[string]int{
 	"Cancellation Policy":             41,
 	"Cash by mail":                    45,
 	"Cash payment in local store":     44,
-	"Contact & News":                  55,
-	"Contact us":                      56,
+	"Contact & News":                  56,
+	"Contact us":                      57,
 	"Croatia":                         14,
 	"Cyprus":                          4,
 	"Czechia":                         5,
@@ -60,26 +60,27 @@ var messageKeyToIndex = map[string]int{
 	"Finland":                         10,
 	"France":                          11,
 	"Germany":                         6,
-	"Got an idea or found an error? Drop us a note!": 61,
-	"Greece":                                13,
-	"Hungary":                               15,
-	"Ireland":                               16,
-	"Italy":                                 17,
-	"Latvia":                                20,
-	"Legal":                                 37,
-	"Legal Notice":                          40,
-	"Lithuania":                             18,
-	"Local Store":                           50,
-	"Luxembourg":                            19,
-	"Malta":                                 23,
-	"Mon+Thu 2pm-6pm":                       58,
-	"Monero and Bitcoin":                    46,
-	"Montenegro":                            21,
-	"Netherlands":                           24,
+	"Got an idea or found an error? Drop us a note!": 62,
+	"Greece":             13,
+	"Hungary":            15,
+	"Ireland":            16,
+	"Italy":              17,
+	"Latvia":             20,
+	"Legal":              37,
+	"Legal Notice":       40,
+	"Lithuania":          18,
+	"Local Store":        50,
+	"Luxembourg":         19,
+	"Malta":              23,
+	"Mon+Thu 2pm-6pm":    59,
+	"Monero and Bitcoin": 46,
+	"Montenegro":         21,
+	"Netherlands":        24,
+	"New website address, everything else stays the same.": 48,
 	"North Macedonia":                       22,
 	"Online printing":                       54,
 	"Online shop":                           52,
-	"Opening hours":                         57,
+	"Opening hours":                         58,
 	"Order Service":                         53,
 	"Payment":                               43,
 	"Pickup from locker in our local store": 33,
@@ -89,20 +90,20 @@ var messageKeyToIndex = map[string]int{
 	"Privacy policy":                        39,
 	"Romania":                               27,
 	"SEPA bank transfer":                    47,
-	"See here for short-term changes":       60,
+	"See here for short-term changes":       61,
 	"Slovakia":                              30,
 	"Slovenia":                              29,
 	"Spain":                                 9,
 	"Sweden":                                28,
 	"Switzerland":                           3,
 	"Terms and Conditions":                  38,
-	"Tue+Wed+Fri+Sat 10am-2pm":              59,
+	"Tue+Wed+Fri+Sat 10am-2pm":              60,
 	"United Kingdom":                        12,
-	"Why?":                                  49,
+	"Why?":                                  55,
 	"myflexbox Locker via DPD (Germany only)": 36,
 }
 
-var de_DEIndex = []uint32{ // 63 elements
+var de_DEIndex = []uint32{ // 64 elements
 	// Entry 0 - 1F
 	0x00000000, 0x0000000c, 0x00000014, 0x0000001e,
 	0x00000026, 0x0000002d, 0x00000038, 0x00000044,
@@ -117,13 +118,13 @@ var de_DEIndex = []uint32{ // 63 elements
 	0x000001c1, 0x000001f7, 0x00000203, 0x00000207,
 	0x00000213, 0x0000021d, 0x00000230, 0x00000250,
 	0x0000025a, 0x00000277, 0x00000288, 0x0000029b,
-	0x000002ad, 0x000002c8, 0x000002cf, 0x000002de,
-	0x000002ee, 0x000002f9, 0x00000308, 0x00000318,
-	0x00000327, 0x0000032f, 0x0000033f, 0x0000034f,
-	0x00000365, 0x0000038d, 0x000003b0,
-} // Size: 276 bytes
+	0x000002ad, 0x000002de, 0x000002f9, 0x00000308,
+	0x00000318, 0x00000323, 0x00000332, 0x00000342,
+	0x00000349, 0x00000358, 0x00000360, 0x00000370,
+	0x00000380, 0x00000396, 0x000003be, 0x000003e1,
+} // Size: 280 bytes
 
-const de_DEData string = "" + // Size: 944 bytes
+const de_DEData string = "" + // Size: 993 bytes
 	"\x02Österreich\x02Belgien\x02Bulgarien\x02Schweiz\x02Zypern\x02Tschechie" +
 	"n\x02Deutschland\x02Dänemark\x02Estland\x02Spanien\x02Finnland\x02Frankr" +
 	"eich\x02Vereinigtes Königreich\x02Griechenland\x02Kroatien\x02Ungarn\x02" +
@@ -135,10 +136,11 @@ const de_DEData string = "" + // Size: 944 bytes
 	"on via DPD (nur nach Deutschland)\x02Rechtliches\x02AGB\x02Datenschutz" +
 	"\x02Impressum\x02Widerrufsbelehrung\x02Hinweise zur Batterieentsorgung" +
 	"\x02Bezahlung\x02Barzahlung im Ladengeschäft\x02Bargeld per Post\x02Mone" +
-	"ro und Bitcoin\x02SEPA-Überweisung\x02Alle Angebote und Projekte\x02Waru" +
-	"m?\x02Ladengeschäft\x02Digitale Güter\x02Onlineshop\x02Bestellservice" +
-	"\x02Onlinedruckerei\x02Kontakt & News\x02Kontakt\x02Öffnungszeiten\x02Mo" +
-	"+Do 14-18 Uhr\x02Di+Mi+Fr+Sa 10-14 Uhr\x02Sieh hier für kurzfristige Änd" +
-	"erungen\x02Fehler oder Hinweise? Schreib uns!"
+	"ro und Bitcoin\x02SEPA-Überweisung\x02Neue Webadresse, alles andere blei" +
+	"bt beim Alten.\x02Alle Angebote und Projekte\x02Ladengeschäft\x02Digital" +
+	"e Güter\x02Onlineshop\x02Bestellservice\x02Onlinedruckerei\x02Warum?\x02" +
+	"Kontakt & News\x02Kontakt\x02Öffnungszeiten\x02Mo+Do 14-18 Uhr\x02Di+Mi+" +
+	"Fr+Sa 10-14 Uhr\x02Sieh hier für kurzfristige Änderungen\x02Fehler oder " +
+	"Hinweise? Schreib uns!"
 
-	// Total table size 1220 bytes (1KiB); checksum: 1F24E78A
+	// Total table size 1273 bytes (1KiB); checksum: D9E45D46
