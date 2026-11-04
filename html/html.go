@@ -98,6 +98,11 @@ var (
 	StoreTaskMarkFailed       = parse("common.html", "store.html", "store/task-mark-failed.html")
 )
 
+type ClientErrorData struct {
+	TemplateData
+	Message string
+}
+
 // template "task-view"
 type TaskView struct {
 	*ordersystem.Task

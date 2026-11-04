@@ -31,12 +31,9 @@ func (srv *Server) client(f HandlerErrFunc) http.HandlerFunc {
 			} else {
 				msg = fmt.Sprintf("Interner Fehler: %s", err.Error())
 			}
-			if err := html.ClientError.Execute(w, struct {
-				html.TemplateData
-				Msg string
-			}{
+			if err := html.ClientError.Execute(w, html.ClientErrorData{
 				TemplateData: srv.MakeTemplateData(r),
-				Msg:          msg,
+				Message:      msg,
 			}); err != nil {
 				log.Printf("error executing error template: %v", err)
 			}
