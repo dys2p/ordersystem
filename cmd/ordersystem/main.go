@@ -5,7 +5,6 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io/fs"
 	"log"
@@ -13,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -21,15 +21,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/dys2p/bitpay"
-	"github.com/dys2p/btcpay"
 	"github.com/dys2p/digitalgoods/userdb"
 	"github.com/dys2p/eco/captcha"
 	"github.com/dys2p/eco/diceware"
 	"github.com/dys2p/eco/httputil"
 	"github.com/dys2p/eco/id"
 	"github.com/dys2p/eco/lang"
+	"github.com/dys2p/eco/ntfysh"
+	"github.com/dys2p/eco/payment"
 	"github.com/dys2p/eco/ssg"
+	"github.com/dys2p/go-btcpay"
 	"github.com/dys2p/ordersystem"
 	"github.com/dys2p/ordersystem/html"
 	"github.com/dys2p/ordersystem/html/scripts"
@@ -45,11 +46,6 @@ func main() {
 	langs := lang.MakeLanguages(nil, "de") // after catalog.go is loaded
 
 	log.SetFlags(0)
-
-	// os flags
-
-	var test = flag.Bool("test", false, "use btcpay dummy store")
-	flag.Parse()
 
 	// SQL db
 
@@ -71,34 +67,11 @@ func main() {
 		return
 	}
 
-	// bitpay
-
-	bitpayClient, err := bitpay.LoadClient(filepath.Join(os.Getenv("CONFIGURATION_DIRECTORY"), "bitpay.json"))
-	if err != nil {
-		log.Printf("error creating bitpay API client: %v", err)
-		if !*test {
-			return
-		}
-	}
-
-	log.Printf("please make sure that your BTCPay store is paired to the public key (hex SIN): %s", bitpayClient.SINHex())
-
 	// btcpay
-
-	var btcpayStore btcpay.Store
-	if *test {
-		btcpayStore = btcpay.NewDummyStore()
-		log.Println("\033[33m" + "warning: using btcpay dummy store" + "\033[0m")
-	} else {
-		btcpayStore, err = btcpay.Load(filepath.Join(os.Getenv("CONFIGURATION_DIRECTORY"), "btcpay.json"))
-		if err != nil {
-			log.Printf("error loading btcpay store: %v", err)
-			return
-		}
-
-		log.Println("don't forget to set up the webhook for your store: /rpc")
-		log.Println(`  Event: "A new payment has been received"`)
-		log.Println(`  Event: "An invoice has been settled"`)
+	btcpayStore, err := btcpay.LoadConfig(filepath.Join(os.Getenv("CONFIGURATION_DIRECTORY"), "btcpay.json"))
+	if err != nil {
+		log.Printf("error loading btcpay store: %v", err)
+		return
 	}
 
 	// session db
@@ -120,12 +93,34 @@ func main() {
 	// server
 
 	srv := &Server{
-		BitpayClient: bitpayClient,
-		BtcPayStore:  btcpayStore,
-		DB:           db,
-		Langs:        langs,
-		Sessions:     sessions,
-		Users:        users,
+		DB:       db,
+		Langs:    langs,
+		Sessions: sessions,
+		Users:    users,
+	}
+
+	// payment methods (need srv variable)
+	srv.PaymentMethods = []payment.Method{
+		&payment.BTCPay{
+			Store:     btcpayStore,
+			Purchases: srv,
+			ErrCreateInvoice: func(err error) http.Handler {
+				return srv.frontendErr(fmt.Errorf("creating invoice: %w", err), "Error creating BTCPay invoice")
+			},
+			ErrWebhook: func(err error) http.Handler {
+				log.Printf("webhook error: %v", err)
+				return nil
+			},
+			GetStatus: btcpayStore.StatusDaemon(),
+		},
+		payment.Cash{
+			AddressHTML: addressHTML,
+			Purchases:   srv,
+		},
+		payment.SEPA{
+			Account:   sepaAccount,
+			Purchases: srv,
+		},
 	}
 
 	// static sites
@@ -139,9 +134,9 @@ func main() {
 		log.Fatalf("error opening static dir: %v", err)
 	}
 
-	staticSites, err := ssg.MakeWebsite(siteFiles, html.ClientSite, langs, func(r *http.Request, _ ssg.TemplateData) any {
+	staticSites, err := ssg.Make(siteFiles, html.ClientSite, langs, func(r *http.Request, _ ssg.TemplateData) any {
 		return srv.MakeTemplateData(r)
-	})
+	}, srv.frontendNotFound("Not found."))
 	if err != nil {
 		log.Fatalf("error making static sites: %v", err)
 	}
@@ -190,18 +185,21 @@ func main() {
 	clientRouter.HandlerFunc(http.MethodPost, "/collection/:collid/edit", srv.clientWithCollection(srv.clientCollEditPost))
 	clientRouter.HandlerFunc(http.MethodGet, "/collection/:collid/message", srv.clientWithCollection(srv.clientCollMessageGet))
 	clientRouter.HandlerFunc(http.MethodPost, "/collection/:collid/message", srv.clientWithCollection(srv.clientCollMessagePost))
-	clientRouter.HandlerFunc(http.MethodGet, "/collection/:collid/pay-btcpay", srv.clientWithCollection(srv.clientCollPayBTCPayGet))
-	clientRouter.HandlerFunc(http.MethodPost, "/collection/:collid/pay-btcpay", srv.clientWithCollection(srv.clientCollPayBTCPayPost))
+	clientRouter.HandlerFunc(http.MethodGet, "/collection/:collid/pay/:payment", srv.clientWithCollection(srv.clientCollViewGet)) // same handler as /collection/:collid
 	clientRouter.HandlerFunc(http.MethodGet, "/collection/:collid/submit", srv.clientWithCollection(srv.clientCollSubmitGet))
 	clientRouter.HandlerFunc(http.MethodPost, "/collection/:collid/submit", srv.clientWithCollection(srv.clientCollSubmitPost))
 
-	clientRouter.HandlerFunc(http.MethodPost, "/rpc", srv.rpc)
+	for _, method := range srv.PaymentMethods {
+		clientRouter.Handler(http.MethodGet, fmt.Sprintf("/payment/%s/*path", method.ID()), method.Handler())
+		clientRouter.Handler(http.MethodPost, fmt.Sprintf("/payment/%s/*path", method.ID()), method.Handler())
+	}
+
 	clientRouter.HandlerFunc(http.MethodGet, "/state", srv.client(srv.clientStateGet))
 	clientRouter.HandlerFunc(http.MethodPost, "/state", srv.client(srv.clientStatePost))
 	clientRouter.HandlerFunc(http.MethodPost, "/logout", srv.client(srv.clientLogoutPost))
 	clientRouter.Handler("GET", "/captcha/:fn", captcha.Handler())
 	clientRouter.ServeFiles("/scripts/*filepath", http.FS(scripts.Files))
-	clientRouter.NotFound = staticSites.Handler(langs.RedirectHandler())
+	clientRouter.NotFound = staticSites
 
 	shutdownClientSrv := httputil.ListenAndServe("127.0.0.1:9000", srv.Sessions.LoadAndSave(clientRouter), stop)
 	defer shutdownClientSrv()
@@ -261,13 +259,52 @@ func main() {
 	wg.Wait()
 }
 
+// frontend error handler, logs err and displays a message
+func (srv *Server) frontendErr(err error, message string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		html.ClientError.Execute(w, html.ClientErrorData{
+			TemplateData: srv.MakeTemplateData(r),
+			Message:      message,
+		})
+
+		if err != nil {
+			log.Printf("frontend error: %s", err)
+			ntfysh.Publish(ntfyshLog, "ordersystem error", err.Error())
+		}
+	})
+}
+
+// tries trailing slash redirect, then displays a message
+func (srv *Server) frontendNotFound(message string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// trim trailing slash if exists
+		newpath, ok := strings.CutSuffix(r.URL.Path, "/")
+		if ok && len(newpath) > 0 {
+			http.Redirect(w, r, newpath, http.StatusSeeOther)
+			return
+		}
+
+		// or show message
+		w.WriteHeader(http.StatusNotFound)
+		html.ClientError.Execute(w, html.ClientErrorData{
+			TemplateData: srv.MakeTemplateData(r),
+			Message:      message,
+		})
+	})
+}
+
 type collView struct {
 	html.TemplateData
 	*ordersystem.Collection
-	Actor         ordersystem.Actor
-	ReadOnly      bool
-	ShowHints     bool
-	Notifications []string
+	ActivePaymentMethod string
+	Actor               ordersystem.Actor
+	OfferOnion          bool
+	PaymentMethods      []payment.Method
+	ReadOnly            bool
+	ShowHints           bool
+	Notifications       []string
+	URL                 string
 }
 
 func (cv collView) TaskViews() []html.TaskView {
@@ -368,8 +405,9 @@ func (srv *Server) clientCreatePost(w http.ResponseWriter, r *http.Request) erro
 	}
 
 	var coll = &ordersystem.Collection{
-		ID:    data.CollID,
-		State: ordersystem.Draft,
+		ID:         data.CollID,
+		State:      ordersystem.Draft,
+		PaymentKey: id.New(16, id.AlphanumCaseSensitiveDigits), // 16 digits * log2(58) = 94 bits
 	}
 
 	if hash, err := ordersystem.HashPassword(data.CollPass); err == nil {
@@ -503,12 +541,26 @@ func (srv *Server) clientCollLoginPost(w http.ResponseWriter, r *http.Request) e
 }
 
 func (srv *Server) clientCollViewGet(w http.ResponseWriter, r *http.Request, coll *ordersystem.Collection) error {
+	var paymentMethods []payment.Method
+	if coll.ClientCan("pay") {
+		paymentMethods = srv.PaymentMethods
+	}
+
+	var activePaymentMethod = httprouter.ParamsFromContext(r.Context()).ByName("payment")
+	if len(paymentMethods) == 1 {
+		activePaymentMethod = paymentMethods[0].ID() // or make http redirect
+	}
+
 	return html.ClientCollView.Execute(w, collView{
-		TemplateData:  srv.MakeTemplateData(r),
-		Actor:         ordersystem.Client,
-		Collection:    coll,
-		ReadOnly:      true,
-		Notifications: srv.notifications(r.Context()),
+		TemplateData:        srv.MakeTemplateData(r),
+		ActivePaymentMethod: activePaymentMethod,
+		Actor:               ordersystem.Client,
+		Collection:          coll,
+		OfferOnion:          strings.HasSuffix(r.Host, ".onion") || strings.Contains(r.Host, ".onion:"),
+		PaymentMethods:      paymentMethods,
+		ReadOnly:            true,
+		Notifications:       srv.notifications(r.Context()),
+		URL:                 httputil.SchemeHost(r) + path.Join("/collection", coll.ID),
 	})
 }
 
@@ -539,7 +591,7 @@ func (srv *Server) clientCollCancelPost(w http.ResponseWriter, r *http.Request, 
 			Err:          true,
 		})
 	}
-	if err := srv.DB.UpdateCollState(ordersystem.Client, coll, ordersystem.Cancelled, 0, ""); err != nil {
+	if err := srv.DB.UpdateCollState(ordersystem.Client, coll, ordersystem.Cancelled, "", 0, ""); err != nil {
 		return err
 	}
 
@@ -584,88 +636,6 @@ func (srv *Server) clientCollDeletePost(w http.ResponseWriter, r *http.Request, 
 	return nil
 }
 
-type clientCollPayBTCPay struct {
-	html.TemplateData
-	*ordersystem.Collection
-	Captcha captcha.TemplateData
-}
-
-func (srv *Server) clientCollPayBTCPayGet(w http.ResponseWriter, r *http.Request, coll *ordersystem.Collection) error {
-	if !coll.ClientCan("pay") {
-		return ErrNotFound
-	}
-	return html.ClientCollPayBTCPay.Execute(w, &clientCollPayBTCPay{
-		TemplateData: srv.MakeTemplateData(r),
-		Collection:   coll,
-		Captcha: captcha.TemplateData{
-			ID: captcha.New(),
-		},
-	})
-}
-
-func (srv *Server) clientCollPayBTCPayPost(w http.ResponseWriter, r *http.Request, coll *ordersystem.Collection) error {
-
-	if !coll.ClientCan("pay") {
-		return ErrNotFound
-	}
-	if !captcha.Verify(r.PostFormValue("captcha-id"), r.PostFormValue("captcha-answer")) {
-		return html.ClientCollPayBTCPay.Execute(w, &clientCollPayBTCPay{
-			TemplateData: srv.MakeTemplateData(r),
-			Collection:   coll,
-			Captcha: captcha.TemplateData{
-				ID:  captcha.New(),
-				Err: true,
-			},
-		})
-	}
-
-	// build absolute URLs
-	//
-	// Make sure you have "proxy_set_header Host $host;" besides proxy_pass in your nginx configuration
-
-	var proto = "https"
-	if strings.HasPrefix(r.Host, "127.0.") || strings.HasPrefix(r.Host, "[::1]") || strings.HasSuffix(r.Host, ".onion") { // if running locally or through TOR
-		proto = "http"
-	}
-	var redirectURL = fmt.Sprintf("%s://%s%s", proto, r.Host, coll.Link()) // the payserver knows the collection ID anyway, and this is more convenient for the store staff than "/current"
-
-	// refuse to create an invoice for 0 cents or so
-
-	if coll.Due() < MaxDiscountCents {
-		return errors.New("due is too low")
-	}
-
-	// create invoice
-
-	inv, err := srv.BtcPayStore.CreateInvoice(&btcpay.InvoiceRequest{
-		Amount:   float64(coll.Due()) / 100.0,
-		Currency: "EUR",
-		InvoiceMetadata: btcpay.InvoiceMetadata{
-			OrderID: coll.ID,
-		},
-		InvoiceCheckout: btcpay.InvoiceCheckout{
-			DefaultLanguage:   "de-DE",
-			ExpirationMinutes: 60,
-			MonitoringMinutes: 1440,
-			RedirectURL:       redirectURL, // might be onion or clearweb
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("creating invoice: %w", err)
-	}
-
-	// add event
-
-	if err := srv.DB.CreateEvent(ordersystem.Client, coll, 0, fmt.Sprintf("Rechnung für Kryptowährungen erzeugt: [%s](%s)", inv.ID, inv.CheckoutLink)); err != nil {
-		return err
-	}
-
-	// redirect to invoice
-
-	http.Redirect(w, r, inv.CheckoutLink, http.StatusSeeOther)
-	return nil
-}
-
 func (srv *Server) clientCollMessageGet(w http.ResponseWriter, r *http.Request, coll *ordersystem.Collection) error {
 	if !coll.ClientCan("message") {
 		return ErrNotFound
@@ -683,7 +653,7 @@ func (srv *Server) clientCollMessagePost(w http.ResponseWriter, r *http.Request,
 	if !coll.ClientCan("message") {
 		return ErrNotFound
 	}
-	if err := srv.DB.CreateEvent(ordersystem.Client, coll, 0, r.PostFormValue("message")); err != nil {
+	if err := srv.DB.CreateEvent(ordersystem.Client, coll, "", 0, r.PostFormValue("message")); err != nil {
 		return err
 	}
 	if err := srv.DB.UpdateCollUnread(coll, true); err != nil {
@@ -710,7 +680,7 @@ func (srv *Server) clientCollSubmitPost(w http.ResponseWriter, r *http.Request, 
 	if !coll.ClientCan("submit") {
 		return ErrNotFound
 	}
-	if err := srv.DB.UpdateCollState(ordersystem.Client, coll, ordersystem.Submitted, 0, r.PostFormValue("submit-message")); err != nil {
+	if err := srv.DB.UpdateCollState(ordersystem.Client, coll, ordersystem.Submitted, "", 0, r.PostFormValue("submit-message")); err != nil {
 		return err
 	}
 	srv.notify(r.Context(), "Du hast den Auftrag %s eingereicht.", coll.ID)
@@ -734,178 +704,64 @@ func (data *clientState) Valid() bool {
 	return !data.Captcha.Err && !data.CollIDErr
 }
 
-func (srv *Server) rpc(w http.ResponseWriter, r *http.Request) {
+// implement payment.PurchaseRepo
 
-	// do verbose logging with webhook stuff
-	log.Println("rpc")
-
-	var event, err = srv.BtcPayStore.ProcessWebhook(r)
+func (srv *Server) PaymentSettled(purchaseID, paymentKey, methodName string, methodAuthenticates, verifiesAdult bool, paymentID string, paymentCents int, paidLate bool) error {
+	coll, err := srv.DB.ReadColl(purchaseID)
 	if err != nil {
-		log.Printf("error processing webhook: %v", err)
-		return
+		return fmt.Errorf("error getting purchase %s", purchaseID)
 	}
 
-	log.Printf("  event: %s", event.Type)
-	log.Printf("  invoice: %s", event.InvoiceID)
-
-	// get invoice via bitpay-API, so we know the collection ID, the invoice amount and the rate at the time of payment creation
-
-	invoice, err := srv.BitpayClient.GetInvoice(event.InvoiceID)
-	if err != nil {
-		log.Printf("error getting invoice: %v", err)
-		return
+	if paymentKey != coll.PaymentKey {
+		return fmt.Errorf("error getting purchase %s", purchaseID)
 	}
 
-	log.Printf("  collection: %s", invoice.OrderID)
-
-	// read collection
-
-	coll, err := srv.DB.ReadColl(invoice.OrderID)
-	if err != nil {
-		log.Printf("error reading collection %s: %v", invoice.OrderID, err)
-		return
-	}
-
-	// If the ordersystem books a payment in Euro (adding a log event with "paid > 0"), then we must be absolutely sure that the BtcTransmuter will sell the same amount of cryptocurrency.
-	//
-	// We agree that late and partial payments are sold at the exchange (by btctransmuter Fiat Conversion), but not booked in Euro.
-	// Instead, the store staff must book the real selling value manually.
-
-	// Remember that webhooks can be late or redelivered, so we must not rely on the time.Now().
-	//
-	// We must know which payment has been received in time because we want to book only these payments later.
-	// (Imagine: pay the amount, webhook fails, crypto price drops, more coins are paid to the address, webhook gets re-delivered, shop books both payments)
-	// There are two ways to know that:
-	//
-	// 1. AfterExpiration (only in the "InvoiceReceivedPayment" webhook) tells whether "this payment has been sent [probably more precise: received] after expiration of the invoice". Drawback: relies on successful webhook delivery (e.g. availability of btcpayserver and ordersystem)
-	// 2. bitpay.Invoice.CryptoInfo.Payments.ReceivedDate, but it does not contain a time zone, probably it's UTC
-	//
-	// We do both. If the payment is not found in Collection.ReceivedInTimePayments or Collection.ReceivedInTimePayments, then we compare dates.
-
-	switch event.Type {
-	case btcpay.EventInvoiceReceivedPayment:
-		// The "ExpirationMinutes" limit refers to this.
-		//
-		// Let's notify the user that her payment has been seen.
-		if err := srv.invoiceReceivedPayment(event, coll, invoice); err != nil {
-			log.Printf("  %v", err)
-		}
-	case btcpay.EventInvoiceSettled:
-		// https://github.com/btcpayserver/btcpayserver/issues/2294#issuecomment-780574177
-		// "once a payment is confirmed, it is considered settled"
-		//
-		// Conditions for settlement are:
-		// - payment has been received in full
-		// - payment has been received in time
-		// - payment has been confirmed by the network
-		//
-		// In this and only this case, the BtcTransmuter must sell a similar amount of coins.
-		//
-		// In the "invoice settled" event, we want to book the money that has been really received, not the demanded amount.
-		// We must calculate it from Invoice.CryptoInfo.
-		// Risk: the hook arrives late or is redelivered manually, and late payments are added to the booking sum.
-		//
-		// We assume that "invoice settled" happens after "payment received" hooks.
-		if err := srv.invoiceSettled(coll, invoice); err != nil {
-			log.Printf("  %v", err)
-		}
-	default:
-		log.Printf("  skipping event: %s", event.Type)
-		return
-	}
-}
-
-func (srv *Server) invoiceReceivedPayment(event *btcpay.InvoiceEvent, coll *ordersystem.Collection, invoice *bitpay.Invoice) error {
-
-	// calculate fiat amount
-
-	var paidCentsInTime int
-	type cryptoAmount struct {
-		Amount   float64
-		Currency string
-	}
-	var paidLate = []cryptoAmount{} // not Euro cents, don't rely on exchange rate any more if paid late
-
-	for _, crypto := range invoice.CryptoInfo {
-		for _, payment := range crypto.Payments {
-			if coll.PaymentHasBeenReceived(payment.ID) {
-				continue // already in event log
-			}
-			if event.AfterExpiration {
-				paidLate = append(paidLate, cryptoAmount{payment.Value, crypto.CryptoCode})
-				coll.ReceivedLatePayments = append(coll.ReceivedLatePayments, payment.ID)
-			} else {
-				paidCentsInTime += int(math.Round(payment.Value * crypto.Rate * 100.0))
-				coll.ReceivedInTimePayments = append(coll.ReceivedLatePayments, payment.ID)
+	for _, event := range coll.Log {
+		if event.PaymentID != "" { // TODO this line is for backwards compatibility only, can be removed in the future
+			if event.PaymentID == paymentID {
+				return errors.New("duplicate payment id")
 			}
 		}
 	}
 
-	// first and foremost, write modified ReceivedInTimePayments and ReceivedLatePayments to database
-	if err := srv.DB.UpdateCollAndTasks(coll); err != nil {
-		return fmt.Errorf("error updating collection: %v", err)
+	var msg = "Zahlungseingang"
+	var paid = paymentCents
+	if paidLate {
+		msg = "Verspäteter Zahlungseingang, wird manuell geprüft"
+		paid = 0
+		ntfysh.Publish(ntfyshLog, "ordersystem: paid late", "Late payment not booked, please book manually.")
+		// continue
 	}
 
-	if paidCentsInTime > 0 {
-		if err := srv.DB.CreateEvent(ordersystem.Bot, coll, 0, fmt.Sprintf("Rechnung [%s](%s): Vorläufiger Zahlungseingang: %s. Die Zahlung wird verbucht, sobald das Netzwerk die Transaktion bestätigt.", invoice.ID, srv.BitpayClient.InvoiceURL(invoice), html.FmtEuro(paidCentsInTime))); err != nil {
-			return fmt.Errorf("error updating collection log: %v", err)
-		}
-	}
-
-	for _, pl := range paidLate {
-		// TODO notify store
-		if err := srv.DB.CreateEvent(ordersystem.Bot, coll, 0, fmt.Sprintf("Rechnung [%s](%s): Verspäterer vorläufiger Zahlungseingang: %f %s. Da wir den Umrechnungskurs nicht mehr garantieren können, werden wir die Transaktion manuell prüfen.", invoice.ID, srv.BitpayClient.InvoiceURL(invoice), pl.Amount, pl.Currency)); err != nil {
-			return fmt.Errorf("error updating collection state: %v", err)
-		}
+	if err := srv.DB.UpdateCollState(ordersystem.Bot, coll, ordersystem.Active, paymentID, paid, msg); err != nil {
+		ntfysh.Publish(ntfyshLog, "ordersystem error", fmt.Sprintf("Error updating collection state: %v", err))
 	}
 
 	return nil
 }
 
-func (srv *Server) invoiceSettled(coll *ordersystem.Collection, invoice *bitpay.Invoice) error {
+func (srv *Server) PurchaseCreationDate(purchaseID, paymentKey string) (string, error) { // yyyy-mm-dd, for exchange rates
+	return "", nil // not needed here
+}
 
-	if coll.InvoiceHasBeenBooked(invoice.ID) {
-		return fmt.Errorf("invoice %s has already been booked", invoice.ID)
+func (srv *Server) PurchaseDueCents(purchaseID, paymentKey string) (int, error) {
+	coll, err := srv.DB.ReadColl(purchaseID)
+	if err != nil {
+		return 0, fmt.Errorf("error reading purchase %s: %v", purchaseID, err)
 	}
-
-	// calculate fiat amount
-
-	var paidCentsInTime int
-
-	for _, crypto := range invoice.CryptoInfo {
-		for _, payment := range crypto.Payments {
-
-			// case a: payment has been received in time and the webhook worked
-			if coll.PaymentHasBeenReceivedInTime(payment.ID) {
-				paidCentsInTime += int(math.Round(payment.Value * crypto.Rate * 100.0))
-				continue // next payment
-			}
-
-			// case b: payment has been received late and the webhook worked
-			if coll.PaymentHasBeenReceivedLate(payment.ID) {
-				continue // next payment
-			}
-
-			// case c: the webhook has been missed
-			recvDate, err := payment.ParseReceivedDate()
-			if err != nil {
-				log.Println(err)
-				continue // next payment
-			}
-			if recvDate.Before(invoice.Expiration()) {
-				paidCentsInTime += int(math.Round(payment.Value * crypto.Rate * 100.0))
-			}
-		}
+	// check this, so non-accepted orders can't be paid
+	if !coll.ClientCan("pay") {
+		return 0, errors.New("order is not payable")
 	}
+	return coll.Sum() - coll.Paid(), nil
+}
 
-	coll.BookedInvoices = append(coll.BookedInvoices, invoice.ID)
+func (srv *Server) SetPurchasePaid(purchaseID, paymentKey, methodName string, methodAuthenticates, verifiesAdult bool) error {
+	return nil
+}
 
-	// first and foremost, write modified BookedInvoices to database
-	if err := srv.DB.UpdateCollAndTasks(coll); err != nil {
-		return fmt.Errorf("error updating collection: %v", err)
-	}
-
-	return srv.DB.UpdateCollState(ordersystem.Bot, coll, ordersystem.Active, paidCentsInTime, fmt.Sprintf("Rechnung [%s](%s): Zahlungseingang wurde bestätigt: %s.", invoice.ID, srv.BitpayClient.InvoiceURL(invoice), html.FmtEuro(paidCentsInTime)))
+func (srv *Server) SetPurchaseProcessing(purchaseID, paymentKey string) error {
+	return nil
 }
 
 // no Collection instances involved
@@ -986,7 +842,7 @@ func (srv *Server) storeCollAcceptPost(w http.ResponseWriter, r *http.Request, c
 	if !coll.StoreCan("accept") {
 		return ErrNotFound
 	}
-	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Accepted, 0, r.PostFormValue("accept-message")); err != nil {
+	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Accepted, "", 0, r.PostFormValue("accept-message")); err != nil {
 		return err
 	}
 	srv.notify(r.Context(), "Der Auftrag %s wurde akzeptiert.", coll.ID)
@@ -1005,7 +861,7 @@ func (srv *Server) storeCollActivatePost(w http.ResponseWriter, r *http.Request,
 	if !coll.StoreCan("activate") {
 		return ErrNotFound
 	}
-	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Active, 0, ""); err != nil {
+	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Active, "", 0, ""); err != nil {
 		return err
 	}
 	srv.notify(r.Context(), "Der Auftrag %s wurde aktiviert.", coll.ID)
@@ -1096,7 +952,7 @@ func (srv *Server) storeTaskMarkFailedPost(w http.ResponseWriter, r *http.Reques
 	if err := srv.DB.UpdateTaskState(ordersystem.Store, task, ordersystem.Failed); err != nil {
 		return err
 	}
-	if err := srv.DB.CreateEvent(ordersystem.Store, coll, 0, r.PostFormValue("mark-failed-message")); err != nil {
+	if err := srv.DB.CreateEvent(ordersystem.Store, coll, "", 0, r.PostFormValue("mark-failed-message")); err != nil {
 		return err
 	}
 	http.Redirect(w, r, coll.Link(), http.StatusSeeOther)
@@ -1139,7 +995,9 @@ func (srv *Server) storeCollConfirmPaymentPost(w http.ResponseWriter, r *http.Re
 		newState = ordersystem.Active
 	}
 
-	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, newState, paidAmount, r.PostFormValue("confirm-payment-message")); err != nil {
+	paymentID := fmt.Sprintf("backend-%d", time.Now().Unix())
+
+	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, newState, paymentID, paidAmount, r.PostFormValue("confirm-payment-message")); err != nil {
 		return err
 	}
 
@@ -1353,7 +1211,7 @@ func (srv *Server) storeCollMessagePost(w http.ResponseWriter, r *http.Request, 
 	if !coll.StoreCan("message") {
 		return ErrNotFound
 	}
-	if err := srv.DB.CreateEvent(ordersystem.Store, coll, 0, r.PostFormValue("message")); err != nil {
+	if err := srv.DB.CreateEvent(ordersystem.Store, coll, "", 0, r.PostFormValue("message")); err != nil {
 		return err
 	}
 	http.Redirect(w, r, coll.Link(), http.StatusSeeOther)
@@ -1379,7 +1237,7 @@ func (srv *Server) storeCollReturnPost(w http.ResponseWriter, r *http.Request, c
 	if !coll.StoreCan("return") {
 		return ErrNotFound
 	}
-	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.NeedsRevise, 0, r.PostFormValue("return-message")); err != nil {
+	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.NeedsRevise, "", 0, r.PostFormValue("return-message")); err != nil {
 		return err
 	}
 	srv.notify(r.Context(), "Der Auftrag %s wurde zur Bearbeitung zurückgegeben.", coll.ID)
@@ -1410,7 +1268,7 @@ func (srv *Server) storeCollRejectPost(w http.ResponseWriter, r *http.Request, c
 			Err:  true,
 		})
 	}
-	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Rejected, 0, r.PostFormValue("reject-message")); err != nil {
+	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Rejected, "", 0, r.PostFormValue("reject-message")); err != nil {
 		return err
 	}
 	srv.notify(r.Context(), "Der Auftrag %s wurde abgelehnt.", coll.ID)
@@ -1434,7 +1292,7 @@ func (srv *Server) storeCollSubmitPost(w http.ResponseWriter, r *http.Request, c
 	if !coll.StoreCan("submit") {
 		return ErrNotFound
 	}
-	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Submitted, 0, r.PostFormValue("submit-message")); err != nil {
+	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Submitted, "", 0, r.PostFormValue("submit-message")); err != nil {
 		return err
 	}
 	srv.notify(r.Context(), "Der Auftrag %s wurde eingereicht.", coll.ID)
@@ -1465,7 +1323,7 @@ func (srv *Server) storeCollMarkSpamPost(w http.ResponseWriter, r *http.Request,
 			Err:  true,
 		})
 	}
-	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Spam, 0, "Dein Antrag wurde als Spam markiert."); err != nil {
+	if err := srv.DB.UpdateCollState(ordersystem.Store, coll, ordersystem.Spam, "", 0, "Dein Antrag wurde als Spam markiert."); err != nil {
 		return err
 	}
 	srv.notify(r.Context(), "Der Auftrag %s wurde als Spam markiert.", coll.ID)

@@ -43,11 +43,11 @@ func NewDB(sqlDB *sql.DB) (*DB, error) {
 
 	_, err := sqlDB.Exec(`
 		create table if not exists coll (
-			id     text primary key,
-			pass   text not null,
-			state  text not null,
-			unread bool not null,
-			data   text not null,
+			id          text primary key,
+			pass        text not null,
+			payment_key text not null,
+			state       text not null,
+			unread      bool not null,
 
 			client_contact           text not null,
 			client_contact_protocol  text not null,
@@ -73,7 +73,8 @@ func NewDB(sqlDB *sql.DB) (*DB, error) {
 			collid    text not null,
 			collstate text not null,
 			date      text not null,
-			paid      INTEGER NOT NULL,
+			payment_id  text not null,
+			paid      integer not null,
 			text      text not null
 		);
 		create table if not exists task (
@@ -89,12 +90,12 @@ func NewDB(sqlDB *sql.DB) (*DB, error) {
 
 	// collection
 
-	db.createColl, err = db.sqlDB.Prepare("insert into coll (id, pass, state, unread, data, client_contact, client_contact_protocol, delivery_first_name, delivery_last_name, delivery_addr_supplement, delivery_customer_id, delivery_street, delivery_housenumber, delivery_postcode, delivery_city, delivery_email, delivery_phone, delivery_tracking_ids, country, delivery_method, delivery_gross_price, shipping_service) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+	db.createColl, err = db.sqlDB.Prepare("insert into coll (id, pass, payment_key, state, unread, client_contact, client_contact_protocol, delivery_first_name, delivery_last_name, delivery_addr_supplement, delivery_customer_id, delivery_street, delivery_housenumber, delivery_postcode, delivery_city, delivery_email, delivery_phone, delivery_tracking_ids, country, delivery_method, delivery_gross_price, shipping_service) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 	if err != nil {
 		return nil, err
 	}
 
-	db.readColl, err = db.sqlDB.Prepare("select pass, state, unread, data, client_contact, client_contact_protocol, delivery_first_name, delivery_last_name, delivery_addr_supplement, delivery_customer_id, delivery_street, delivery_housenumber, delivery_postcode, delivery_city, delivery_email, delivery_phone, delivery_tracking_ids, country, delivery_method, delivery_gross_price, shipping_service from coll where id = ? limit 1")
+	db.readColl, err = db.sqlDB.Prepare("select pass, payment_key, state, unread, client_contact, client_contact_protocol, delivery_first_name, delivery_last_name, delivery_addr_supplement, delivery_customer_id, delivery_street, delivery_housenumber, delivery_postcode, delivery_city, delivery_email, delivery_phone, delivery_tracking_ids, country, delivery_method, delivery_gross_price, shipping_service from coll where id = ? limit 1")
 	if err != nil {
 		return nil, err
 	}
@@ -109,7 +110,7 @@ func NewDB(sqlDB *sql.DB) (*DB, error) {
 		return nil, err
 	}
 
-	db.updateColl, err = db.sqlDB.Prepare("update coll set data = ?, client_contact = ?, client_contact_protocol = ?, delivery_first_name = ?, delivery_last_name = ?, delivery_addr_supplement = ?, delivery_customer_id = ?, delivery_street = ?, delivery_housenumber = ?, delivery_postcode = ?, delivery_city = ?, delivery_email = ?, delivery_phone = ?, delivery_tracking_ids = ?, country = ?, delivery_method = ?, delivery_gross_price = ?, shipping_service = ? where id = ?")
+	db.updateColl, err = db.sqlDB.Prepare("update coll set client_contact = ?, client_contact_protocol = ?, delivery_first_name = ?, delivery_last_name = ?, delivery_addr_supplement = ?, delivery_customer_id = ?, delivery_street = ?, delivery_housenumber = ?, delivery_postcode = ?, delivery_city = ?, delivery_email = ?, delivery_phone = ?, delivery_tracking_ids = ?, country = ?, delivery_method = ?, delivery_gross_price = ?, shipping_service = ? where id = ?")
 	if err != nil {
 		return nil, err
 	}
@@ -131,12 +132,12 @@ func NewDB(sqlDB *sql.DB) (*DB, error) {
 
 	// event
 
-	db.createEvent, err = db.sqlDB.Prepare("insert into event (collid, collstate, date, paid, text) values (?, ?, ?, ?, ?)")
+	db.createEvent, err = db.sqlDB.Prepare("insert into event (collid, collstate, date, payment_id, paid, text) values (?, ?, ?, ?, ?, ?)")
 	if err != nil {
 		return nil, err
 	}
 
-	db.readEvents, err = db.sqlDB.Prepare("select collstate, date, paid, text FROM event where collid = ? order by id desc")
+	db.readEvents, err = db.sqlDB.Prepare("select collstate, date, payment_id, paid, text FROM event where collid = ? order by id desc")
 	if err != nil {
 		return nil, err
 	}
@@ -179,33 +180,57 @@ func (db *DB) CreateCollection(coll *Collection) error {
 	}
 	defer tx.Rollback() // no effect after commit
 
-	if _, err := tx.Stmt(db.createColl).Exec(coll.ID, coll.Pass, Draft, false, "{}", "", "", "", "", "", "", "", "", "", "", "", "", "[]", "DE", "", 0, ""); err != nil {
+	coll.State = Draft
+	coll.CountryID = "DE"
+	deliveryTrackingIDs := "[]"
+	if _, err := tx.Stmt(db.createColl).Exec(
+		coll.ID,
+		coll.Pass,
+		coll.PaymentKey,
+		coll.State,
+		coll.Unread,
+		coll.ClientContact,
+		coll.ClientContactProtocol,
+		coll.DeliveryAddress.FirstName,
+		coll.DeliveryAddress.LastName,
+		coll.DeliveryAddress.Supplement,
+		coll.DeliveryAddress.CustomerID,
+		coll.DeliveryAddress.Street,
+		coll.DeliveryAddress.HouseNumber,
+		coll.DeliveryAddress.Postcode,
+		coll.DeliveryAddress.City,
+		coll.DeliveryAddress.Email,
+		coll.DeliveryAddress.Phone,
+		deliveryTrackingIDs,
+		coll.CountryID,
+		coll.DeliveryMethodID,
+		coll.DeliveryGrossPrice,
+		coll.ShippingServiceID); err != nil {
 		return err
 	}
 
 	var firstEvent = Event{ // required for the bot which deletes old drafts
 		NewState: Draft,
 		Date:     Today(),
-		Paid:     0,
 		Text:     "Auftragsentwurf wurde angelegt",
 	}
 	coll.Log = []Event{firstEvent}
 
-	if _, err := tx.Stmt(db.createEvent).Exec(coll.ID, firstEvent.NewState, firstEvent.Date, firstEvent.Paid, firstEvent.Text); err != nil {
+	if _, err := tx.Stmt(db.createEvent).Exec(coll.ID, firstEvent.NewState, firstEvent.Date, firstEvent.PaymentID, firstEvent.Paid, firstEvent.Text); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 // CreateEvent creates an event. UpdateCollState should be preferred if the collection state changes.
-func (db *DB) CreateEvent(actor Actor, coll *Collection, paid int, message string) error {
+func (db *DB) CreateEvent(actor Actor, coll *Collection, paymentID string, paid int, message string) error {
 
 	message = strings.TrimSpace(message)
 	if message != "" {
 		message = fmt.Sprintf("%s: %s", actor.Name(), message)
 	}
 
-	_, err := db.createEvent.Exec(coll.ID, coll.State, Today(), paid, message)
+	_, err := db.createEvent.Exec(coll.ID, coll.State, Today(), paymentID, paid, message)
 	return err
 }
 
@@ -235,14 +260,9 @@ func (db *DB) Delete(actor Actor, coll *Collection) error {
 
 func (db *DB) ReadColl(id string) (*Collection, error) {
 
-	var collData string
 	var deliveryTrackingIDs string // json array
 	var coll = &Collection{ID: id}
-	if err := db.readColl.QueryRow(id).Scan(&coll.Pass, &coll.State, &coll.Unread, &collData, &coll.ClientContact, &coll.ClientContactProtocol, &coll.DeliveryAddress.FirstName, &coll.DeliveryAddress.LastName, &coll.DeliveryAddress.Supplement, &coll.DeliveryAddress.CustomerID, &coll.DeliveryAddress.Street, &coll.DeliveryAddress.HouseNumber, &coll.DeliveryAddress.Postcode, &coll.DeliveryAddress.City, &coll.DeliveryAddress.Email, &coll.DeliveryAddress.Phone, &deliveryTrackingIDs, &coll.CountryID, &coll.DeliveryMethodID, &coll.DeliveryGrossPrice, &coll.ShippingServiceID); err != nil {
-		return nil, err
-	}
-
-	if err := json.Unmarshal([]byte(collData), &coll.CollectionData); err != nil {
+	if err := db.readColl.QueryRow(id).Scan(&coll.Pass, &coll.PaymentKey, &coll.State, &coll.Unread, &coll.ClientContact, &coll.ClientContactProtocol, &coll.DeliveryAddress.FirstName, &coll.DeliveryAddress.LastName, &coll.DeliveryAddress.Supplement, &coll.DeliveryAddress.CustomerID, &coll.DeliveryAddress.Street, &coll.DeliveryAddress.HouseNumber, &coll.DeliveryAddress.Postcode, &coll.DeliveryAddress.City, &coll.DeliveryAddress.Email, &coll.DeliveryAddress.Phone, &deliveryTrackingIDs, &coll.CountryID, &coll.DeliveryMethodID, &coll.DeliveryGrossPrice, &coll.ShippingServiceID); err != nil {
 		return nil, err
 	}
 
@@ -260,7 +280,7 @@ func (db *DB) ReadColl(id string) (*Collection, error) {
 
 	for events.Next() {
 		var event = Event{}
-		if err := events.Scan(&event.NewState, &event.Date, &event.Paid, &event.Text); err != nil {
+		if err := events.Scan(&event.NewState, &event.Date, &event.PaymentID, &event.Paid, &event.Text); err != nil {
 			return nil, err
 		}
 		coll.Log = append(coll.Log, event)
@@ -324,7 +344,7 @@ func (db *DB) ReadState(id string) (CollState, error) {
 }
 
 // coll must contain the old state
-func (db *DB) UpdateCollState(actor Actor, coll *Collection, newState CollState, paidAmount int, message string) error {
+func (db *DB) UpdateCollState(actor Actor, coll *Collection, newState CollState, paymentID string, paidAmount int, message string) error {
 
 	if !CollFSM.Can(actor, State(coll.State), State(newState)) {
 		return ErrNotFound
@@ -345,7 +365,7 @@ func (db *DB) UpdateCollState(actor Actor, coll *Collection, newState CollState,
 		return err
 	}
 
-	if _, err := tx.Stmt(db.createEvent).Exec(coll.ID, newState, Today(), paidAmount, message); err != nil {
+	if _, err := tx.Stmt(db.createEvent).Exec(coll.ID, newState, Today(), paymentID, paidAmount, message); err != nil {
 		return err
 	}
 
@@ -365,10 +385,6 @@ func (db *DB) UpdateCollUnread(coll *Collection, unread bool) error {
 // updates the collection given by coll.ID
 func (db *DB) UpdateCollAndTasks(coll *Collection) error {
 
-	data, err := json.Marshal(coll.CollectionData)
-	if err != nil {
-		return err
-	}
 	deliveryTrackingIDs, err := json.Marshal(coll.DeliveryTrackingIDs)
 	if err != nil {
 		return err
@@ -380,7 +396,7 @@ func (db *DB) UpdateCollAndTasks(coll *Collection) error {
 	}
 	defer tx.Rollback() // no effect after commit
 
-	if _, err := tx.Stmt(db.updateColl).Exec(string(data), coll.ClientContact, coll.ClientContactProtocol, coll.DeliveryAddress.FirstName, coll.DeliveryAddress.LastName, coll.DeliveryAddress.Supplement, coll.DeliveryAddress.CustomerID, coll.DeliveryAddress.Street, coll.DeliveryAddress.HouseNumber, coll.DeliveryAddress.Postcode, coll.DeliveryAddress.City, coll.DeliveryAddress.Email, coll.DeliveryAddress.Phone, deliveryTrackingIDs, coll.CountryID, coll.DeliveryMethodID, coll.DeliveryGrossPrice, coll.ShippingServiceID, coll.ID); err != nil {
+	if _, err := tx.Stmt(db.updateColl).Exec(coll.ClientContact, coll.ClientContactProtocol, coll.DeliveryAddress.FirstName, coll.DeliveryAddress.LastName, coll.DeliveryAddress.Supplement, coll.DeliveryAddress.CustomerID, coll.DeliveryAddress.Street, coll.DeliveryAddress.HouseNumber, coll.DeliveryAddress.Postcode, coll.DeliveryAddress.City, coll.DeliveryAddress.Email, coll.DeliveryAddress.Phone, deliveryTrackingIDs, coll.CountryID, coll.DeliveryMethodID, coll.DeliveryGrossPrice, coll.ShippingServiceID, coll.ID); err != nil {
 		return err
 	}
 

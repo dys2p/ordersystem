@@ -8,9 +8,6 @@
 		<div class="alert alert-warning">Vergiss nicht, deinen Bestellauftrag einzureichen, wenn du fertig bist.</div>
 	{{end}}
 	<p>
-		{{if .ClientCan "pay"}}
-			<a class="btn btn-success" href="/collection/{{$.ID}}/pay-btcpay">Mit Bitcoin oder Monero bezahlen</a>
-		{{end}}
 		{{if .ClientCan "submit"}}
 			<a class="btn btn-success" href="/collection/{{$.ID}}/submit">Bestellauftrag einreichen</a>
 		{{end}}
@@ -28,7 +25,25 @@
 		{{end}}
 	</p>
 	{{if .ClientCan "pay"}}
-		{{block "payment-information" .}}{{end}}
+		<h2 id="payment" class="mb-3">Bezahlung</h2>
+		<div class="accordion mb-3 ms-md-3">
+			{{range .PaymentMethods}}
+				<div class="accordion-item">
+					{{if eq $.ActivePaymentMethod .ID}}
+						<h2 class="accordion-header">
+							<a class="accordion-button" href="{{$.URL}}#payment">{{.Name $.Lang}}</a><!-- close accordion -->
+						</h2>
+						<div class="accordion-body pb-0">
+							{{.PayHTML $.OfferOnion $.Collection.ID $.Collection.PaymentKey $.URL $.Lang}}
+						</div>
+					{{else}}
+						<h2 class="accordion-header">
+							<a class="accordion-button collapsed" href="{{$.URL}}/pay/{{.ID}}#payment">{{.Name $.Lang}}</a>
+						</h2>
+					{{end}}
+				</div>
+			{{end}}
+		</div>
 	{{end}}
 	<h2>Verlauf</h2>
 	{{template "log" .}}

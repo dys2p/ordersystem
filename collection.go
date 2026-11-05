@@ -13,13 +13,13 @@ import (
 )
 
 type Collection struct {
-	ID     string
-	Pass   string
-	State  CollState
-	Unread bool
-	CollectionData
-	Log   []Event
-	Tasks TaskList
+	ID         string
+	Pass       string
+	PaymentKey string
+	State      CollState
+	Unread     bool
+	Log        []Event
+	Tasks      TaskList
 
 	ClientContact         string
 	ClientContactProtocol string
@@ -207,44 +207,6 @@ func (coll *Collection) StoreCanTask(action string, task *Task) bool {
 	if coll.State == Active {
 		// if underpaid, store must assess the risk
 		return TaskFSM.CanAction(Store, State(task.State), action)
-	}
-	return false
-}
-
-// CollectionData is a separate struct so we can marshal it easily and store it in the SQL database.
-type CollectionData struct {
-	BookedInvoices         []string `json:"booked-invoices"`           // bitpay.Invoice.ID, booking is triggered by the invoice settled webhook
-	ReceivedInTimePayments []string `json:"received-in-time-payments"` // bitpay.Invoice.InvoiceData.CryptoInfo.Payments.ID, event log like "Vorläufiger Zahlungseingang"
-	ReceivedLatePayments   []string `json:"received-late-payments"`    // bitpay.Invoice.InvoiceData.CryptoInfo.Payments.ID, event log like "Verspäterer vorläufiger Zahlungseingang"
-}
-
-func (data *CollectionData) InvoiceHasBeenBooked(invoiceID string) bool {
-	for _, id := range data.BookedInvoices {
-		if id == invoiceID {
-			return true
-		}
-	}
-	return false
-}
-
-func (data *CollectionData) PaymentHasBeenReceived(paymentID string) bool {
-	return data.PaymentHasBeenReceivedInTime(paymentID) || data.PaymentHasBeenReceivedLate(paymentID)
-}
-
-func (data *CollectionData) PaymentHasBeenReceivedInTime(paymentID string) bool {
-	for _, id := range data.ReceivedInTimePayments {
-		if id == paymentID {
-			return true
-		}
-	}
-	return false
-}
-
-func (data *CollectionData) PaymentHasBeenReceivedLate(paymentID string) bool {
-	for _, id := range data.ReceivedLatePayments {
-		if id == paymentID {
-			return true
-		}
 	}
 	return false
 }

@@ -7,10 +7,11 @@ import (
 )
 
 type Event struct {
-	NewState CollState
-	Date     Date
-	Paid     int    // euro cents, adds to old values, positive amounts were paid by the client, negative amounts were paid by the store
-	Text     string // CommonMark markdown
+	NewState  CollState
+	Date      Date
+	PaymentID string
+	Paid      int    // euro cents, adds to old values, positive amounts were paid by the client, negative amounts were paid by the store
+	Text      string // CommonMark markdown
 }
 
 func (e *Event) TextHTML() template.HTML {

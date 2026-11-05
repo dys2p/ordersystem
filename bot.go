@@ -42,7 +42,7 @@ func (db *DB) BotArchive(coll *Collection) error {
 			return err
 		}
 		log.Printf("archiving %s", coll.ID)
-		return db.UpdateCollState(Bot, coll, Archived, 0, "")
+		return db.UpdateCollState(Bot, coll, Archived, "", 0, "")
 	}
 	return nil
 }
@@ -76,5 +76,5 @@ func (db *DB) BotFinalize(coll *Collection) error {
 		}
 	}
 	log.Printf("finalizing %s", coll.ID)
-	return db.UpdateCollState(Bot, coll, Finalized, 0, "Bestellauftrag ist abgeschlossen")
+	return db.UpdateCollState(Bot, coll, Finalized, "", 0, "Bestellauftrag ist abgeschlossen")
 }
