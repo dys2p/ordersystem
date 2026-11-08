@@ -107,9 +107,9 @@ func main() {
 			ErrCreateInvoice: func(err error) http.Handler {
 				return srv.frontendErr(fmt.Errorf("creating invoice: %w", err), "Error creating BTCPay invoice")
 			},
-			ErrWebhook: func(err error) http.Handler {
+			ErrWebhook: func(err error) {
 				log.Printf("webhook error: %v", err)
-				return nil
+				ntfysh.Publish(ntfyshLog, "ordersystem error", err.Error())
 			},
 			GetStatus: btcpayStore.StatusDaemon(),
 		},
@@ -709,11 +709,14 @@ func (data *clientState) Valid() bool {
 func (srv *Server) PaymentSettled(purchaseID, paymentKey, methodName string, methodAuthenticates, verifiesAdult bool, paymentID string, paymentCents int, paidLate bool) error {
 	coll, err := srv.DB.ReadColl(purchaseID)
 	if err != nil {
-		return fmt.Errorf("error getting purchase %s", purchaseID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil // not our purchase
+		} else {
+			return err // important error
+		}
 	}
-
 	if paymentKey != coll.PaymentKey {
-		return fmt.Errorf("error getting purchase %s", purchaseID)
+		return nil // not our purchase
 	}
 
 	for _, event := range coll.Log {
@@ -747,8 +750,16 @@ func (srv *Server) PurchaseCreationDate(purchaseID, paymentKey string) (string, 
 func (srv *Server) PurchaseDueCents(purchaseID, paymentKey string) (int, error) {
 	coll, err := srv.DB.ReadColl(purchaseID)
 	if err != nil {
-		return 0, fmt.Errorf("error reading purchase %s: %v", purchaseID, err)
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, nil // not our purchase
+		} else {
+			return 0, err // important error
+		}
 	}
+	if paymentKey != coll.PaymentKey {
+		return 0, nil // not our purchase
+	}
+
 	// check this, so non-accepted orders can't be paid
 	if !coll.ClientCan("pay") {
 		return 0, errors.New("order is not payable")

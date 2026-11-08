@@ -5,9 +5,8 @@ go 1.26.0
 require (
 	github.com/alexedwards/scs/sqlite3store v0.0.0-20220528130143-d93ace5be94b
 	github.com/alexedwards/scs/v2 v2.5.0
-	github.com/dys2p/btcpay v0.6.0
 	github.com/dys2p/digitalgoods v0.0.0-20221114093158-319682a0d18b
-	github.com/dys2p/eco v0.0.0-20261030174820-5938a425f5f3
+	github.com/dys2p/eco v0.0.0-20261108201519-8aa476a0b5b7
 	github.com/dys2p/go-btcpay v0.9.0
 	github.com/julienschmidt/httprouter v1.3.0
 	github.com/mattn/go-sqlite3 v1.14.16

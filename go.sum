@@ -4,12 +4,10 @@ github.com/alexedwards/scs/v2 v2.5.0 h1:zgxOfNFmiJyXG7UPIuw1g2b9LWBeRLh3PjfB9BDm
 github.com/alexedwards/scs/v2 v2.5.0/go.mod h1:ToaROZxyKukJKT/xLcVQAChi5k6+Pn1Gvmdl7h3RRj8=
 github.com/dchest/captcha v1.0.0 h1:vw+bm/qMFvTgcjQlYVTuQBJkarm5R0YSsDKhm1HZI2o=
 github.com/dchest/captcha v1.0.0/go.mod h1:7zoElIawLp7GUMLcj54K9kbw+jEyvz2K0FDdRRYhvWo=
-github.com/dys2p/btcpay v0.6.0 h1:a5wsspF3JPZlj38lLs0yNGesrWG+W7nRoCqFJn+iNPY=
-github.com/dys2p/btcpay v0.6.0/go.mod h1:PhoRfQYTu1hAThbCh0dutuUonLf0WPb72huHr19ujgU=
 github.com/dys2p/digitalgoods v0.0.0-20221114093158-319682a0d18b h1:rfqt7Ka2t/pijYWAsnmgXwORks+ojk+Wkguc25OGkeY=
 github.com/dys2p/digitalgoods v0.0.0-20221114093158-319682a0d18b/go.mod h1:H1BzEMX7mU3JWdUocRxrpzMxTA81xmkapzjYxAeByJw=
-github.com/dys2p/eco v0.0.0-20261030174820-5938a425f5f3 h1:eoKzeAK1x10PvABASI5SKnsL6ZA0E0nb6NmCqDHWJDQ=
-github.com/dys2p/eco v0.0.0-20261030174820-5938a425f5f3/go.mod h1:KPGxjpj4MEMKShKeDnrewG9ygN+DbO5Iiis+xUF2F3o=
+github.com/dys2p/eco v0.0.0-20261108201519-8aa476a0b5b7 h1:3mh8R/1/VkRvL29PXVLxMYXCKIEuvkF4uojPmxeEuk0=
+github.com/dys2p/eco v0.0.0-20261108201519-8aa476a0b5b7/go.mod h1:KPGxjpj4MEMKShKeDnrewG9ygN+DbO5Iiis+xUF2F3o=
 github.com/dys2p/go-btcpay v0.9.0 h1:3s6mgIV1DrKsb5jOUpI0sIKo7R5fKVhOu/og0O53Vqs=
 github.com/dys2p/go-btcpay v0.9.0/go.mod h1:qxi3rBJRp8L5UMCw1RA8aSUUvEqlHhpegoRxvJhiVBI=
 github.com/dys2p/go-paypal v0.2.3 h1:fJpSx9FiIKf4tfDV+J1qVsQc94oTHeh4T997uiNJ9eU=
